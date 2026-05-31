@@ -1,72 +1,67 @@
 # Roadmap
 
-Honest list. What's shipped, what's planned, what's not happening here.
+Honest list. What is shipped, what is planned, what is not happening here. This
+mirrors [`ROADMAP.md`](https://github.com/sarmakska/receipt-scanner/blob/main/ROADMAP.md) in the repo.
 
 ## Shipped
 
 - [x] Single-image receipt scanning
-- [x] Anthropic Claude vision integration
-- [x] Sharp-based resize and rotate
-- [x] Zod schema validation
+- [x] Claude Opus 4.7 vision with high-resolution input
+- [x] Structured output constrained to the receipt schema, validated by Zod
+- [x] Prompt caching on the system prompt
+- [x] Sharp-based resize, re-encode, and auto-rotate
 - [x] Structured table UI
-- [x] No-op persist stub
+- [x] Multi-receipt batch upload with per-file results
+- [x] OFX 1.0.2 export for accounting tools
+- [x] Cloudflare R2 storage for original images, content-addressed by hash
+- [x] No-op persist stub returning a complete `StoredReceipt`
+- [x] End-to-end tests with fixtures
 - [x] Vercel one-click deploy
-- [x] MIT license
+- [x] MIT licence
 
 ## Next up (planned)
 
-- [ ] **Multi-page PDF support** — rasterise upstream, scan each page, merge totals
-- [ ] **Bulk batch upload** — drop 50 receipts in, process queue, export CSV
-- [ ] **Email-to-receipt ingestion** — forward a receipt photo to a dedicated inbox, get it scanned and stored
-- [ ] **OpenAI vision adapter** — drop-in alternative to Claude
-- [ ] **Local Llama vision adapter** — for privacy-sensitive deployments
-- [ ] **Double-pass strategy** — cheap model first, expensive model on low confidence
+- [ ] **Multi-page PDF support** rasterise upstream, scan each page, merge totals
+- [ ] **Email-to-receipt ingestion** forward a photo to a dedicated inbox, get it scanned and stored
+- [ ] **CSV and QuickBooks-native export** alongside OFX
+- [ ] **Double-pass strategy** a cheaper model first, the expensive model only on low confidence
+- [ ] **Duplicate detection UI** the SHA-256 hash is already stored; surface duplicates in the interface
 
 ## Wishlist (lower priority)
 
-- [ ] HMRC-compatible CSV export
+- [ ] HMRC-compatible export profile
 - [ ] Direct Xero / QuickBooks push
-- [ ] Receipt deduplication via SHA-256 image hash
 - [ ] Auto-deskew via affine transform
 - [ ] Confidence scoring per field
 - [ ] Custom prompt templates per business type (restaurant, retail, hotel)
-- [ ] Search/filter UI for stored receipts
+- [ ] Search and filter UI for stored receipts
 - [ ] Webhook trigger on each scan
 
-## Won't ship in this repo
+## Dependency upgrades (tracked as issues)
+
+Major upgrades are deferred and tracked rather than bundled into feature work:
+Next.js 16 and React 19; the dev toolchain (TypeScript 6, Vitest 4, ESLint 10,
+Tailwind 4); Zod 4 (which would let the structured-output schema be derived from
+Zod rather than hand-written); and `@types/node` 25.
+
+## Will not ship in this repo
 
 - Full expense management product (this is a starter, not Expensify)
-- Receipt printing (you don't print receipts, you scan them)
-- User authentication (add Supabase Auth or NextAuth, both are 50 lines)
-- Mobile app (web works fine on mobile)
+- User authentication (add Supabase Auth or NextAuth)
+- Mobile app (the web UI works on mobile)
+- LangChain or LlamaIndex dependencies
+- Provider lock-in beyond the single, swappable vision call
 
 ## Contributing
 
-PRs welcome. Same rules as my other open source repos:
-
-- Keep PRs small and focused
-- One feature per PR
-- Update wiki / docs if behaviour changes
-- No framework dependencies without strong justification
-- Tests appreciated but not required
-
-What I will NOT merge:
-
-- LangChain or LlamaIndex dependencies (defeats the point of being readable)
-- UI library swaps (the inline Tailwind is fine)
-- Refactors without behaviour changes
-- Anything that adds AI provider lock-in beyond what's already there
+PRs welcome. Keep them small and focused, one feature per PR, and update the
+docs and wiki when behaviour changes. Tests are appreciated.
 
 ## Versioning
 
-Semver.
-
-- Major: breaking env var, removed API route, schema change
-- Minor: new feature, new adapter, new UI section
-- Patch: bug fix, doc update
-
-Current: 1.0.0
+Semver. Major: breaking env var, removed route, schema change. Minor: new
+feature, new export, new UI section. Patch: bug fix, doc update.
 
 ## Release log
 
-See [Releases on GitHub](https://github.com/sarmakska/receipt-scanner/releases).
+See [Releases on GitHub](https://github.com/sarmakska/receipt-scanner/releases) and the repo [`CHANGELOG.md`](https://github.com/sarmakska/receipt-scanner/blob/main/CHANGELOG.md).

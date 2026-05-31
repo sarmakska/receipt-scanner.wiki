@@ -1,74 +1,80 @@
 # Configuration
 
-Three env vars. One required, two for tuning.
+One required variable, two for tuning, four optional for storage.
 
 ## Required
 
 ### `ANTHROPIC_API_KEY`
 
-Anthropic API key with vision access. Standard keys have vision unless you've explicitly limited them.
+Anthropic API key with vision access. Standard keys have vision unless explicitly limited.
 
 ```
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-## Optional
+## Optional: model and image
 
 ### `VISION_MODEL`
 
-Default: `claude-3-5-sonnet-latest`
+Default: `claude-opus-4-7`
 
-Alternatives Anthropic offers:
-- `claude-3-5-haiku-latest` — 4x cheaper, ~7 percentage points less accurate
-- `claude-3-opus-latest` — pricey, no real accuracy gain over Sonnet for receipts
-
-For comparison with non-Anthropic models, see [Vision Models](Vision-Models).
+The vision model the scan call uses. The default is Opus 4.7 for its high-resolution image input and structured-output support. To use a different Anthropic model, set it here; to use a different provider, edit `lib/vision.ts` (see [Vision-Models](Vision-Models)).
 
 ### `MAX_IMAGE_PX`
 
-Default: `1568`
+Default: `2576`
 
-The longer dimension of the image is resized to this before sending to the API. Smaller = cheaper, faster. Larger = better accuracy on tiny print.
+The long edge the image is resized to before the vision call. Opus 4.7 reads up to 2576px at full fidelity, so the default matches. Smaller is cheaper and faster; larger does not help past the model's maximum.
 
-| Value | Cost change | Accuracy change |
+| Value | Cost | When |
 |---|---|---|
-| 1024 | -30% | -1 to -2 pp |
-| 1568 (default) | baseline | baseline |
-| 2048 | +35% | +0.5 to +1 pp |
-| 4096 | +200% | usually no measurable gain |
+| 1568 | lower | clean, large-print till receipts |
+| 2576 (default) | baseline | the Opus 4.7 high-resolution ceiling |
+| above 2576 | no gain | the model downsamples back to its max |
 
-1568 is the sweet spot in 2026 because Anthropic's vision tokeniser scales linearly above that.
+## Optional: R2 storage
 
-## Configuration not exposed (hardcoded in `lib/vision.ts`)
+Set all four to store original images on Cloudflare R2. Leave any unset and storage is a no-op (the scanner still runs). See [Image-Storage](Image-Storage).
 
-These are intentionally hardcoded. Change in code if needed.
+```
+R2_ACCOUNT_ID=
+R2_ACCESS_KEY_ID=
+R2_SECRET_ACCESS_KEY=
+R2_BUCKET=
+```
+
+## Hardcoded in `lib/vision.ts`
+
+These are intentionally in code. Change them there if needed.
 
 ### JPEG quality
 
-`jpeg({ quality: 85 })` — visually identical to original on receipts, ~60% smaller.
-
-Higher quality (95+) gives no measurable accuracy gain. Lower (70) starts to matter on small print.
+`jpeg({ quality: 85 })`. Visually identical to the original on receipts and far smaller than PNG. Higher quality buys no measurable accuracy; lower starts to matter on small print.
 
 ### Auto-rotate
 
-`.rotate()` is on by default. Strips EXIF orientation, applies rotation. Disable only if your input is guaranteed pre-oriented.
+`.rotate()` is on. It applies EXIF orientation so sideways phone photos straighten before the model sees them.
 
-### `max_tokens` for the model
+### `max_tokens`
 
-Set to 2048. Sufficient for the largest receipt I have ever tested. If you're scanning 50-line restaurant bills with allergens listed, bump to 4096.
+Set to 4096, enough for a large itemised restaurant bill. Raise it if you scan unusually long receipts.
 
-### Temperature
+### System prompt cache
 
-Not set, so defaults. For deterministic output, add `temperature: 0` to the API call. Probably what you want for receipts.
+The system prompt carries `cache_control: { type: 'ephemeral' }` so repeat scans within the cache window pay a fraction of the instruction cost. See [Vision-Models](Vision-Models).
 
-## Production hardening (not in starter)
+## Batch limits
 
-When you put this in front of users, also:
+`MAX_FILES` (default 50) and `maxDuration` (default 300s) live in `app/api/scan/batch/route.ts`. The batch worker pool size (default 4) is the second argument to `processBatch` in `lib/pipeline.ts`. See [Batch-Upload](Batch-Upload).
 
-- **Rate limit per user**: 1 scan per second is generous; abuse blocks burn API budget fast. Add `@upstash/ratelimit` or similar.
-- **File size cap**: Express default is 1MB. Many phone photos are 5-10MB. Allow up to 10MB but reject above 20MB.
-- **MIME type allowlist**: only accept `image/jpeg`, `image/png`, `image/heic`, `image/heif`, `application/pdf` (after rasterisation upstream). Reject everything else.
-- **EXIF stripping**: not done by default. `sharp().rotate().withMetadata({})` strips before send. Use this if your users are uploading photos taken outside.
-- **Retry on 5xx**: vision API has occasional transient errors. One retry with 500ms backoff catches 80% of them.
+## Production hardening (not in the starter)
 
-All of the above are roughly 100 lines of additions to `app/api/scan/route.ts`.
+When you put this in front of users, also add:
+
+- **Rate limiting per user.** Abuse burns API budget fast. Add `@upstash/ratelimit` or similar.
+- **File size cap.** Allow up to ~10MB per image, reject above ~20MB.
+- **MIME allowlist.** Accept `image/jpeg`, `image/png`, `image/heic`, `image/heif`, `application/pdf`. Reject the rest.
+- **EXIF stripping.** `sharp().rotate().withMetadata({})` strips metadata before send if your users photograph receipts outdoors.
+- **Retry on 5xx.** The SDK already retries; add app-level retries if you need more.
+
+Each is roughly a hundred lines on top of the existing routes.

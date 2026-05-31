@@ -1,14 +1,25 @@
 # Wire to Database
 
-The starter ships with a no-op `lib/persist.ts`. Here are the three most common backends to wire it to.
+The starter ships with a no-op `lib/persist.ts`. Its `save()` takes the receipt
+plus the storage metadata the pipeline gathered and returns a complete
+`StoredReceipt`:
+
+```ts
+export async function save(input: PersistInput): Promise<StoredReceipt>
+// PersistInput = { receipt: Receipt; imageKey: string | null; imageSha256: string | null }
+```
+
+Here are the common backends to wire it to. In each, `input.imageKey` is the R2
+object key of the original (or null) and `input.imageSha256` is the content hash
+that doubles as a deduplication key.
 
 ## Option 1: Supabase (recommended for solo / small teams)
 
-Free tier, Postgres, hosted. 90 seconds to wire up.
+Free tier, Postgres, hosted.
 
 ### Schema
 
-Run in the Supabase SQL editor:
+Run in the Supabase SQL editor (this mirrors `docs/schema.sql`):
 
 ```sql
 create table if not exists receipts (
@@ -16,16 +27,18 @@ create table if not exists receipts (
   user_id uuid references auth.users(id),
   vendor text,
   vendor_address text,
-  date date,
-  time time,
+  receipt_date date,
+  receipt_time time,
   currency text,
-  subtotal numeric,
-  tax numeric,
-  tip numeric,
-  total numeric,
+  subtotal numeric(12,2),
+  tax numeric(12,2),
+  tip numeric(12,2),
+  total numeric(12,2),
   payment_method text,
   notes text,
-  raw_image_url text,
+  image_key text,
+  image_sha256 text,
+  raw jsonb not null,
   created_at timestamptz default now()
 );
 
@@ -33,15 +46,18 @@ create table if not exists receipt_items (
   id uuid primary key default gen_random_uuid(),
   receipt_id uuid references receipts(id) on delete cascade,
   description text not null,
-  quantity numeric,
-  unit_price numeric,
-  total numeric
+  quantity numeric(12,3),
+  unit_price numeric(12,2),
+  total numeric(12,2)
 );
+
+-- Dedup on the original image hash
+create unique index if not exists receipts_image_sha256_idx
+  on receipts (image_sha256) where image_sha256 is not null;
 
 -- Per-user RLS so users only see their own
 alter table receipts enable row level security;
 alter table receipt_items enable row level security;
-
 create policy receipts_owner on receipts for all using (user_id = auth.uid());
 create policy items_owner on receipt_items for all using (
   receipt_id in (select id from receipts where user_id = auth.uid())
@@ -52,22 +68,24 @@ create policy items_owner on receipt_items for all using (
 
 ```ts
 import { createClient } from '@supabase/supabase-js'
-import { Receipt } from './schema'
+import { randomUUID } from 'node:crypto'
+import type { PersistInput, StoredReceipt } from './schema'
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!,
 )
 
-export async function save(receipt: Receipt, userId?: string): Promise<{ id: string }> {
+export async function save(input: PersistInput): Promise<StoredReceipt> {
+  const { receipt, imageKey, imageSha256 } = input
+
   const { data: r, error } = await supabase
     .from('receipts')
     .insert({
-      user_id: userId,
       vendor: receipt.vendor,
       vendor_address: receipt.vendor_address,
-      date: receipt.date,
-      time: receipt.time,
+      receipt_date: receipt.date,
+      receipt_time: receipt.time,
       currency: receipt.currency,
       subtotal: receipt.subtotal,
       tax: receipt.tax,
@@ -75,8 +93,11 @@ export async function save(receipt: Receipt, userId?: string): Promise<{ id: str
       total: receipt.total,
       payment_method: receipt.payment_method,
       notes: receipt.notes,
+      image_key: imageKey,
+      image_sha256: imageSha256,
+      raw: receipt,
     })
-    .select('id')
+    .select('id, created_at')
     .single()
   if (error) throw error
 
@@ -91,7 +112,14 @@ export async function save(receipt: Receipt, userId?: string): Promise<{ id: str
       })),
     )
   }
-  return { id: r.id }
+
+  return {
+    ...receipt,
+    id: r.id,
+    image_key: imageKey,
+    image_sha256: imageSha256,
+    scanned_at: r.created_at ?? new Date().toISOString(),
+  }
 }
 ```
 
@@ -102,33 +130,42 @@ NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=eyJ...
 ```
 
-## Option 2: Postgres directly (no Supabase)
+The unique index on `image_sha256` means a re-scan of the same image fails the
+insert; catch the conflict and return the existing row instead of inserting a
+duplicate.
+
+## Option 2: Postgres directly
 
 Same schema, swap the client to `pg`:
 
 ```ts
 import { Pool } from 'pg'
+import type { PersistInput, StoredReceipt } from './schema'
+
 const pool = new Pool({ connectionString: process.env.DATABASE_URL })
 
-export async function save(receipt: Receipt): Promise<{ id: string }> {
+export async function save({ receipt, imageKey, imageSha256 }: PersistInput): Promise<StoredReceipt> {
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    const { rows } = await client.query<{ id: string }>(
-      `insert into receipts (vendor, date, currency, subtotal, tax, total, payment_method)
-       values ($1, $2, $3, $4, $5, $6, $7) returning id`,
-      [receipt.vendor, receipt.date, receipt.currency, receipt.subtotal, receipt.tax, receipt.total, receipt.payment_method],
+    const { rows } = await client.query<{ id: string; created_at: string }>(
+      `insert into receipts
+         (vendor, receipt_date, currency, subtotal, tax, total, payment_method, image_key, image_sha256, raw)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+       returning id, created_at`,
+      [receipt.vendor, receipt.date, receipt.currency, receipt.subtotal, receipt.tax,
+       receipt.total, receipt.payment_method, imageKey, imageSha256, receipt],
     )
     const id = rows[0].id
     for (const item of receipt.items) {
       await client.query(
         `insert into receipt_items (receipt_id, description, quantity, unit_price, total)
-         values ($1, $2, $3, $4, $5)`,
+         values ($1,$2,$3,$4,$5)`,
         [id, item.description, item.quantity, item.unit_price, item.total],
       )
     }
     await client.query('COMMIT')
-    return { id }
+    return { ...receipt, id, image_key: imageKey, image_sha256: imageSha256, scanned_at: rows[0].created_at }
   } catch (e) {
     await client.query('ROLLBACK')
     throw e
@@ -138,54 +175,45 @@ export async function save(receipt: Receipt): Promise<{ id: string }> {
 }
 ```
 
-## Option 3: Forward to accounting / automation tool
+## Option 3: Forward to an accounting or automation tool
 
-Often you don't need your own database. Just push the JSON to:
+Often you do not need your own database.
 
-### Xero
+### OFX file import
+
+The simplest path for Xero, QuickBooks, and GnuCash is the built-in OFX export rather than an API integration. See [OFX-Export](OFX-Export).
+
+### Xero / QuickBooks API
 
 ```ts
-// Use xero-node and create a Receipt object via the API
+// Xero: xero-node, create a Receipt or BankTransaction
 // https://developer.xero.com/documentation/api/accounting/receipts
-```
-
-### QuickBooks Online
-
-```ts
-// Use intuit-oauth and the Purchase entity
+// QuickBooks: intuit-oauth, the Purchase entity
 // https://developer.intuit.com/app/developer/qbo/docs/api/accounting/all-entities/purchase
 ```
 
 ### n8n / Zapier / Make
 
-Just POST the JSON to their incoming webhook URL:
-
 ```ts
-export async function save(receipt: Receipt) {
+import { randomUUID } from 'node:crypto'
+import type { PersistInput, StoredReceipt } from './schema'
+
+export async function save({ receipt, imageKey, imageSha256 }: PersistInput): Promise<StoredReceipt> {
   await fetch(process.env.WEBHOOK_URL!, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(receipt),
+    body: JSON.stringify({ receipt, imageKey, imageSha256 }),
   })
-  return { id: crypto.randomUUID() }
+  return { ...receipt, id: randomUUID(), image_key: imageKey, image_sha256: imageSha256, scanned_at: new Date().toISOString() }
 }
 ```
 
-The webhook tool fans out from there: write to Google Sheets, post to Slack, store in Notion, etc.
+The webhook tool fans out from there: Google Sheets, Slack, Notion, and so on.
 
 ## Storing the raw image
 
-The Receipt schema has no image URL because the starter doesn't persist images. Recommended approach:
-
-1. Save image to object storage first (Supabase Storage / S3 / R2)
-2. Get the URL
-3. Pass to `save()` as `raw_image_url`
-
-```ts
-// In app/api/scan/route.ts before calling scanReceipt():
-const filename = `receipts/${crypto.randomUUID()}.jpg`
-const { data } = await supabase.storage.from('uploads').upload(filename, buf)
-// then pass data.path or signed URL to save()
-```
-
-This gives you an audit trail. Auditors and tax people love audit trails.
+The pipeline already stores the original on R2 before the scan and passes the
+key into `save()` as `imageKey`. Persist it on the row (the schemas above do)
+so you keep an audit trail. See [Image-Storage](Image-Storage). If you prefer
+Supabase Storage or S3 over R2, swap the client in `lib/storage.ts`; the
+interface is the same.
