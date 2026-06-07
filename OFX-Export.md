@@ -76,6 +76,6 @@ Map the imported debits to expense categories in the tool. The starter does not 
 
 - Receipts without a total post as zero-amount transactions. Fill the total in before exporting if your tool rejects zero amounts.
 - The `BANKID` is a placeholder. Some importers require a real routing number; set one in `lib/ofx.ts` if yours does.
-- OFX has no line-item concept, so itemised receipt lines are not exported; the transaction carries the total and vendor only. Keep the JSON (or the database row) if you need the line detail.
+- OFX has no line-item concept, so itemised receipt lines are not exported; the transaction carries the total and vendor only. Use the [CSV-Export](CSV-Export) items layout, keep the JSON, or keep the database row if you need the line detail.
 
-See [Batch-Upload](Batch-Upload) to scan a whole folder before exporting, and [Wire-to-Database](Wire-to-Database) for direct accounting-API integration as an alternative to file import.
+See [CSV-Export](CSV-Export) for a spreadsheet export that keeps line-item detail, [Batch-Upload](Batch-Upload) to scan a whole folder before exporting, and [Wire-to-Database](Wire-to-Database) for direct accounting-API integration as an alternative to file import.

@@ -13,6 +13,7 @@ mirrors [`ROADMAP.md`](https://github.com/sarmakska/receipt-scanner/blob/main/RO
 - [x] Structured table UI
 - [x] Multi-receipt batch upload with per-file results
 - [x] OFX 1.0.2 export for accounting tools
+- [x] CSV export, summary and line-item layouts, RFC 4180 with an Excel BOM
 - [x] Cloudflare R2 storage for original images, content-addressed by hash
 - [x] No-op persist stub returning a complete `StoredReceipt`
 - [x] End-to-end tests with fixtures
@@ -23,7 +24,7 @@ mirrors [`ROADMAP.md`](https://github.com/sarmakska/receipt-scanner/blob/main/RO
 
 - [ ] **Multi-page PDF support** rasterise upstream, scan each page, merge totals
 - [ ] **Email-to-receipt ingestion** forward a photo to a dedicated inbox, get it scanned and stored
-- [ ] **CSV and QuickBooks-native export** alongside OFX
+- [ ] **QuickBooks-native export** alongside the CSV and OFX exports
 - [ ] **Double-pass strategy** a cheaper model first, the expensive model only on low confidence
 - [ ] **Duplicate detection UI** the SHA-256 hash is already stored; surface duplicates in the interface
 

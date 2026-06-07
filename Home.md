@@ -10,7 +10,7 @@ Built by [Sarma Linux](https://sarmalinux.com). MIT licence. Source at [github.c
 
 You upload one receipt or fifty. Each image is downscaled and re-encoded, sent to a high-resolution vision model with the receipt schema as a structured-output constraint, validated against a Zod contract, and returned to the UI as a table. The model is constrained to emit exactly the schema, so the output is valid JSON in the right shape every time rather than free-form text I have to repair.
 
-It extracts vendor name and address, transaction date and time, itemised line items with quantity and unit price, subtotal, tax, tip, total, currency, and payment method when visible. From there you can store the originals on Cloudflare R2, export to OFX for Xero or QuickBooks, or wire the JSON into Supabase, an accounting API, or n8n.
+It extracts vendor name and address, transaction date and time, itemised line items with quantity and unit price, subtotal, tax, tip, total, currency, and payment method when visible. From there you can store the originals on Cloudflare R2, export to CSV or OFX for Xero or QuickBooks, or wire the JSON into Supabase, an accounting API, or n8n.
 
 ## Who this is for
 
@@ -36,6 +36,7 @@ flowchart TD
     E --> J[lib/persist: save]
     I --> K[StoredReceipt JSON to UI]
     K --> L[app/api/export/ofx: OFX 1.0.2]
+    K --> M[app/api/export/csv: CSV summary or items]
 ```
 
 The request lifecycle, step by step:
@@ -45,7 +46,7 @@ The request lifecycle, step by step:
 3. **Pre-process.** `sharp` corrects EXIF orientation, downscales the long edge to `MAX_IMAGE_PX` (default 2576), and re-encodes to JPEG. This is the single biggest cost lever.
 4. **Vision call.** `lib/vision.ts` sends the base64 image to Claude Opus 4.7 with the receipt JSON Schema as a structured-output constraint and a cached system prompt.
 5. **Validate.** The result is parsed by the Zod schema in `lib/schema.ts`. Because the model was already constrained, this is a boundary, not a repair step.
-6. **Persist and respond.** `lib/persist.ts` (a no-op stub by default) returns a complete `StoredReceipt`, which the UI renders and can export to OFX.
+6. **Persist and respond.** `lib/persist.ts` (a no-op stub by default) returns a complete `StoredReceipt`, which the UI renders and can export to CSV or OFX.
 
 ### Why a strict schema boundary
 
@@ -57,14 +58,16 @@ The JSON Schema handed to the model in `lib/vision.ts` is written by hand rather
 
 | File | Responsibility |
 |---|---|
-| `app/page.tsx` | Upload UI, parsed tables, OFX export trigger |
+| `app/page.tsx` | Upload UI, parsed tables, CSV and OFX export triggers |
 | `app/api/scan/route.ts` | Single-scan endpoint |
 | `app/api/scan/batch/route.ts` | Batch endpoint, up to 50 files, per-file results |
+| `app/api/export/csv/route.ts` | CSV download, summary or line-item layout |
 | `app/api/export/ofx/route.ts` | OFX 1.0.2 statement download |
 | `lib/pipeline.ts` | The one path: store, scan, persist; batch fan-out |
 | `lib/vision.ts` | The single vision call. Opus 4.7, structured output, caching |
 | `lib/schema.ts` | The Zod contract and the `StoredReceipt` type |
 | `lib/storage.ts` | Optional Cloudflare R2 original-image storage |
+| `lib/csv.ts` | RFC 4180 CSV generation, summary or line-item layout |
 | `lib/ofx.ts` | OFX 1.0.2 generation |
 | `lib/persist.ts` | `save()` stub. Replace with a Supabase insert or webhook |
 | `docs/schema.sql` | Postgres / Supabase tables that mirror the contract |
@@ -73,7 +76,7 @@ The JSON Schema handed to the model in `lib/vision.ts` is written by hand rather
 
 **Expense capture for a small team.** Staff snap a photo on their phone, the scan returns structured fields, the original lands in R2 for audit, and you insert into Supabase. Wire `lib/persist.ts` to a single insert against the tables in `docs/schema.sql`. See [Wire-to-Database](Wire-to-Database).
 
-**Month-end accounting import.** Drop a folder of receipts into the batch upload, then click Export OFX and import the statement into Xero, QuickBooks, or GnuCash. See [Batch-Upload](Batch-Upload) and [OFX-Export](OFX-Export).
+**Month-end accounting import.** Drop a folder of receipts into the batch upload, then click Export OFX and import the statement into Xero, QuickBooks, or GnuCash, or click Export CSV for a spreadsheet you can sort and pivot. See [Batch-Upload](Batch-Upload), [OFX-Export](OFX-Export), and [CSV-Export](CSV-Export).
 
 **Automation fan-out with n8n.** Add a webhook target in the pipeline and POST every validated receipt to an n8n workflow. From there you can branch on vendor, route for approval, or push to a spreadsheet without touching this codebase again.
 
@@ -97,7 +100,7 @@ The JSON Schema handed to the model in `lib/vision.ts` is written by hand rather
 
 ## Stack
 
-Next.js 14 App Router, TypeScript, Claude Opus 4.7 vision (`claude-opus-4-7`), structured outputs, `sharp`, Zod, Cloudflare R2 via `@aws-sdk/client-s3`, OFX 1.0.2, Tailwind CSS.
+Next.js 14 App Router, TypeScript, Claude Opus 4.7 vision (`claude-opus-4-7`), structured outputs, `sharp`, Zod, Cloudflare R2 via `@aws-sdk/client-s3`, CSV (RFC 4180) and OFX 1.0.2 export, Tailwind CSS.
 
 ---
 
@@ -107,6 +110,7 @@ Next.js 14 App Router, TypeScript, Claude Opus 4.7 vision (`claude-opus-4-7`), s
 - [Quick-Start](Quick-Start): clone, install, env vars, first scan
 - [Vision-Models](Vision-Models): Opus 4.7, structured output, swapping providers
 - [Batch-Upload](Batch-Upload): multi-receipt processing
+- [CSV-Export](CSV-Export): summary and line-item spreadsheets
 - [OFX-Export](OFX-Export): export to Xero, QuickBooks, GnuCash
 - [Image-Storage](Image-Storage): Cloudflare R2 originals and deduplication
 - [Configuration](Configuration): all env vars, tuning image size
